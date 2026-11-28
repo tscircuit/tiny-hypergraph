@@ -20,7 +20,7 @@ export const getZLayerLabel = (
 export const getAvailableZFromMask = (mask: number): number[] => {
   const availableZ: number[] = []
 
-  for (let z = 0; z < 31; z++) {
+  for (let z = 0; z < 32; z++) {
     if ((mask & (1 << z)) !== 0) {
       availableZ.push(z)
     }
