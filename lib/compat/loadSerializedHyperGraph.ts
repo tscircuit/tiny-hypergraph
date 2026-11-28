@@ -206,7 +206,7 @@ const getRegionAvailableZMask = (
 
   let mask = 0
   for (const z of availableZ) {
-    if (!Number.isInteger(z) || z < 0 || z >= 31) {
+    if (!Number.isInteger(z) || z < 0 || z >= 32) {
       continue
     }
     mask |= 1 << z

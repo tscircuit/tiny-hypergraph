@@ -4,8 +4,8 @@ const traceWidth = 0.1
 const IMPOSSIBLE_SINGLE_LAYER_INTERSECTION_COST = 10
 
 export const isKnownSingleLayerMask = (regionAvailableZMask: number) =>
-  regionAvailableZMask > 0 &&
-  (regionAvailableZMask & (regionAvailableZMask - 1)) === 0
+  regionAvailableZMask >>> 0 !== 0 &&
+  (regionAvailableZMask & ((regionAvailableZMask >>> 0) - 1)) === 0
 
 export const computeRegionCost = (
   regionWidth: number,
