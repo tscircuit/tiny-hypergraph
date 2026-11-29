@@ -2,7 +2,7 @@ import { computeRegionCost } from "../computeRegionCost"
 import type { Candidate, TinyHyperGraphSolver } from "../core"
 import { IndexedCandidateHeap } from "../indexed-candidate-heap"
 import type { RegionIntersectionCache } from "../types"
-import { PreparedRoutingGeometry } from "./PreparedRoutingGeometry"
+import type { PreparedRoutingGeometry } from "./PreparedRoutingGeometry"
 
 type Frontier = {
   neighbors: number[]
@@ -63,7 +63,6 @@ export class DenseRoutingWorkspace {
     const net = state.currentRouteNetId!
     const goal = state.goalPortId
     const assign = state.portAssignment
-    const reserved = solver.problemSetup.portEndpointReservationNetId
     const regionNet = p.regionNetId
     let frontier = this.frontiers.get(region)
     if (!frontier) {
@@ -75,10 +74,8 @@ export class DenseRoutingWorkspace {
       let previous = -1
       for (let index = 0; index < neighbors.length; index++) {
         const port = neighbors[index]!
-        const reservation = reserved[port]!
         if (
-          reservation === -2 ||
-          (reservation !== -1 && reservation !== net) ||
+          solver.isPortReservedForDifferentNet(port) ||
           (assign[port] !== -1 && assign[port] !== net)
         )
           continue
