@@ -675,6 +675,7 @@ export class PolyHyperGraphSolver extends TinyHyperGraphSolver {
       this.minViaPadDiameter,
       0,
       this.topology.regionViaAreaFraction?.[regionId] ?? 1,
+      this.topology.regionIsConductiveTerminal?.[regionId] === 1,
     )
   }
 

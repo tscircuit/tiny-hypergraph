@@ -62,7 +62,6 @@ export class DenseRoutingWorkspace {
     const region = c.nextRegionId
     const net = state.currentRouteNetId!
     const goal = state.goalPortId
-    const assign = state.portAssignment
     const reserved = solver.problemSetup.portEndpointReservationNetId
     const regionNet = p.regionNetId
     let frontier = this.frontiers.get(region)
@@ -79,7 +78,7 @@ export class DenseRoutingWorkspace {
         if (
           reservation === -2 ||
           (reservation !== -1 && reservation !== net) ||
-          (assign[port] !== -1 && assign[port] !== net)
+          solver.isPortAssignedToDifferentNet(port, net)
         )
           continue
         let nextRegion = region
@@ -145,6 +144,7 @@ export class DenseRoutingWorkspace {
             row.via,
             row.density,
             t.regionViaAreaFraction?.[region] ?? 1,
+            t.regionIsConductiveTerminal?.[region] === 1,
           ) - cache.existingRegionCost
       }
       this.rows[region] = row

@@ -689,22 +689,27 @@ export class SelectiveReripTinyHyperGraphSolver extends OutsideInPartialRipTinyH
     portResources: Map<PortId, PortBlockerResource>
   }): SelectiveReripBlockerResource[] {
     const resources: SelectiveReripBlockerResource[] = []
-    const assignedNetId = this.state.portAssignment[params.toPortId]!
-    if (assignedNetId !== -1 && assignedNetId !== params.routeNetId) {
-      let resource = params.portResources.get(params.toPortId)
+    // Match the ordinary path search: a neighboring crossing can occupy the
+    // required clearance even when the destination port itself is unused.
+    // The resource belongs to that neighboring port's committed route.
+    const blockingPorts = [params.toPortId, ...(this.problem.portConflicts?.[params.toPortId] ?? [])]
+    for (const portId of blockingPorts) {
+      const assignedNetId = this.state.portAssignment[portId]!
+      if (assignedNetId === -1 || assignedNetId === params.routeNetId) continue
+      let resource = params.portResources.get(portId)
       if (!resource) {
         const owners = [
-          ...(params.portOwners.get(params.toPortId) ?? new Set<RouteId>()),
+          ...(params.portOwners.get(portId) ?? new Set<RouteId>()),
         ].filter(
           (routeId) => this.problem.routeNet[routeId] !== params.routeNetId,
         )
         if (owners.length === 0) {
           throw new Error(
-            `SelectiveReripTinyHyperGraphSolver: port ${params.toPortId} is assigned to foreign net ${assignedNetId} without a committed route owner`,
+            `SelectiveReripTinyHyperGraphSolver: port ${portId} is assigned to foreign net ${assignedNetId} without a committed route owner`,
           )
         }
-        resource = { kind: "port", portId: params.toPortId, owners }
-        params.portResources.set(params.toPortId, resource)
+        resource = { kind: "port", portId, owners }
+        params.portResources.set(portId, resource)
       }
       resources.push(resource)
     }

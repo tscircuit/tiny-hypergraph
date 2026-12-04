@@ -18,6 +18,7 @@ export const computeRegionCost = (
   minViaPadDiameter = DEFAULT_MIN_VIA_PAD_DIAMETER,
   traceDensityCostFactor = 0,
   viaAreaFraction = 1,
+  isConductiveTerminal = false,
 ) => {
   const area = regionWidth * regionHeight
 
@@ -31,6 +32,7 @@ export const computeRegionCost = (
     minViaPadDiameter,
     traceDensityCostFactor,
     viaAreaFraction,
+    isConductiveTerminal,
   )
 }
 
@@ -44,7 +46,11 @@ export const computeRegionCostForArea = (
   minViaPadDiameter = DEFAULT_MIN_VIA_PAD_DIAMETER,
   traceDensityCostFactor = 0,
   viaAreaFraction = 1,
+  isConductiveTerminal = false,
 ) => {
+  // This is movement within already-conducting, exclusively owned terminal
+  // copper, so it adds neither a via nor a new planar route.
+  if (isConductiveTerminal) return 0
   const estViasRequired =
     numSameLayerIntersections * 2 +
     numCrossLayerIntersections * 1 +

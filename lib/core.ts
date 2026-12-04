@@ -123,6 +123,8 @@ export interface TinyHyperGraphTopology {
    * trace density and geometry keep the full region. Missing means 1.
    */
   regionViaAreaFraction?: Float64Array
+  /** Existing, net-owned terminal copper whose incident ports coincide in XY. */
+  regionIsConductiveTerminal?: Uint8Array
 
   /** regionMetadata[regionId] = metadata for the region */
   regionMetadata?: any[]
@@ -172,6 +174,9 @@ export interface TinyHyperGraphProblem {
 
   /** Independent immutable copper reservation: -1 is free, -2 blocks every net. */
   portReservationNetId?: Int32Array
+
+  /** Ports whose capacity cannot be shared by different nets. */
+  portConflicts?: readonly (readonly PortId[])[]
 
   /**
    * Existing serialized region assignments, converted to numeric ids.
@@ -915,9 +920,13 @@ export class TinyHyperGraphSolver extends BaseSolver {
 
     for (const neighborPortId of neighbors) {
       if (neighborPortId === state.goalPortId) {
-        const assignedNetId = state.portAssignment[neighborPortId]
         if (this.isPortReservedForDifferentNet(neighborPortId)) continue
-        if (assignedNetId !== -1 && assignedNetId !== state.currentRouteNetId) {
+        if (
+          this.isPortAssignedToDifferentNet(
+            neighborPortId,
+            state.currentRouteNetId!,
+          )
+        ) {
           continue
         }
         if (!Number.isFinite(this.computeG(currentCandidate, neighborPortId))) {
@@ -944,9 +953,13 @@ export class TinyHyperGraphSolver extends BaseSolver {
       if (candidateHopIsClosed === true) {
         continue
       }
-      const assignedNetId = state.portAssignment[neighborPortId]
       if (this.isPortReservedForDifferentNet(neighborPortId)) continue
-      if (assignedNetId !== -1 && assignedNetId !== state.currentRouteNetId) {
+      if (
+        this.isPortAssignedToDifferentNet(
+          neighborPortId,
+          state.currentRouteNetId!,
+        )
+      ) {
         continue
       }
       if (this.isRegionReservedForDifferentNet(nextRegionId)) continue
@@ -1071,9 +1084,13 @@ export class TinyHyperGraphSolver extends BaseSolver {
       previousNeighborIndex = currentNeighborIndex
       const neighborPortId = neighbors[currentNeighborIndex]!
       if (neighborPortId === state.goalPortId) {
-        const assignedNetId = state.portAssignment[neighborPortId]
         if (this.isPortReservedForDifferentNet(neighborPortId)) continue
-        if (assignedNetId !== -1 && assignedNetId !== state.currentRouteNetId) {
+        if (
+          this.isPortAssignedToDifferentNet(
+            neighborPortId,
+            state.currentRouteNetId!,
+          )
+        ) {
           continue
         }
         if (!Number.isFinite(this.computeG(currentCandidate, neighborPortId))) {
@@ -1112,9 +1129,13 @@ export class TinyHyperGraphSolver extends BaseSolver {
         continue
       }
       if (!prepared[currentNeighborIndex]) {
-        const assignedNetId = state.portAssignment[neighborPortId]
         if (this.isPortReservedForDifferentNet(neighborPortId)) continue
-        if (assignedNetId !== -1 && assignedNetId !== state.currentRouteNetId) {
+        if (
+          this.isPortAssignedToDifferentNet(
+            neighborPortId,
+            state.currentRouteNetId!,
+          )
+        ) {
           continue
         }
         if (this.isRegionReservedForDifferentNet(nextRegionId)) continue
@@ -1346,6 +1367,17 @@ export class TinyHyperGraphSolver extends BaseSolver {
     )
   }
 
+  isPortAssignedToDifferentNet(portId: PortId, netId: NetId): boolean {
+    const assignedNetId = this.state.portAssignment[portId]
+    if (assignedNetId !== -1 && assignedNetId !== netId) return true
+    for (const conflictingPortId of this.problem.portConflicts?.[portId] ??
+      []) {
+      const conflictingNetId = this.state.portAssignment[conflictingPortId]
+      if (conflictingNetId !== -1 && conflictingNetId !== netId) return true
+    }
+    return false
+  }
+
   isPortReservedForDifferentNet(portId: PortId): boolean {
     const endpointReservedNetId =
       this.problemSetup.portEndpointReservationNetId[portId] ?? -1
@@ -1443,6 +1475,7 @@ export class TinyHyperGraphSolver extends BaseSolver {
       this.minViaPadDiameter,
       this.TRACE_DENSITY_COST_FACTOR,
       this.topology.regionViaAreaFraction?.[regionId] ?? 1,
+      this.topology.regionIsConductiveTerminal?.[regionId] === 1,
     )
   }
 
