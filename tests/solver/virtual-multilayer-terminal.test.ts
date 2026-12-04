@@ -35,7 +35,7 @@ test("routes between layers beside an existing multilayer terminal", () => {
           height: 1e-6,
           availableZ: [0, 1],
           netId: 0,
-          _tinyTerminal: true,
+          isConductiveTerminal: true,
         },
       },
       {
@@ -133,7 +133,7 @@ test("routes between layers beside an existing multilayer terminal", () => {
       const input = structuredClone(graph)
       input.regions.find(
         (region) => region.regionId === "existing-terminal",
-      )!.d._tinyTerminal = virtual
+      )!.d.isConductiveTerminal = virtual
       const loaded = loadSerializedHyperGraph(input)
       const solver = new Solver(loaded.topology, loaded.problem)
       solver.solve()
@@ -147,6 +147,7 @@ test("routes between layers beside an existing multilayer terminal", () => {
       if (virtual && Solver === TinyHyperGraphSolver) {
         expect(
           getSvgFromGraphicsObject(solver.visualize(), {
+            backgroundColor: "white",
             svgWidth: 1000,
             svgHeight: 650,
           }),

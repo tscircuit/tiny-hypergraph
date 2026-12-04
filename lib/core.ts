@@ -123,6 +123,8 @@ export interface TinyHyperGraphTopology {
    * trace density and geometry keep the full region. Missing means 1.
    */
   regionViaAreaFraction?: Float64Array
+  /** Existing, net-owned terminal copper whose incident ports coincide in XY. */
+  regionIsConductiveTerminal?: Uint8Array
 
   /** regionMetadata[regionId] = metadata for the region */
   regionMetadata?: any[]
@@ -1462,9 +1464,6 @@ export class TinyHyperGraphSolver extends BaseSolver {
     numEntryExitChanges: number,
     traceCount: number,
   ): number {
-    // Synthetic terminals have no physical routing area or crossings.
-    if (this.topology.regionMetadata?.[regionId]?._tinyTerminal === true)
-      return 0
     return computeRegionCost(
       this.topology.regionWidth[regionId],
       this.topology.regionHeight[regionId],
@@ -1476,6 +1475,7 @@ export class TinyHyperGraphSolver extends BaseSolver {
       this.minViaPadDiameter,
       this.TRACE_DENSITY_COST_FACTOR,
       this.topology.regionViaAreaFraction?.[regionId] ?? 1,
+      this.topology.regionIsConductiveTerminal?.[regionId] === 1,
     )
   }
 

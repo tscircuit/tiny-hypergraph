@@ -385,6 +385,7 @@ export const loadSerializedHyperGraph = (
   const regionCenterY = new Float64Array(regionCount)
   const regionAvailableZMask = new Int32Array(regionCount)
   const regionViaAreaFraction = new Float64Array(regionCount)
+  const regionIsConductiveTerminal = new Uint8Array(regionCount)
   const regionNetId = new Int32Array(regionCount).fill(-1)
   const hasSerializedRegionNetId = new Int8Array(regionCount)
 
@@ -398,6 +399,18 @@ export const loadSerializedHyperGraph = (
     regionViaAreaFraction[regionIndex] = getRegionViaAreaFraction(region)
 
     const serializedRegionNetId = getSerializedRegionNetId(region)
+    if (region.d?.isConductiveTerminal === true) {
+      if (serializedRegionNetId === undefined || serializedRegionNetId < 0 || region.pointIds.length === 0) {
+        throw new Error(`Conductive terminal "${region.regionId}" requires exclusive net ownership and incident ports`)
+      }
+      for (const portId of region.pointIds) {
+        const port = portById.get(portId)
+        if (!port || Math.hypot(getSerializedPortX(port) - geometry.centerX, getSerializedPortY(port) - geometry.centerY) > 1e-6) {
+          throw new Error(`Conductive terminal "${region.regionId}" must have coincident incident ports`)
+        }
+      }
+      regionIsConductiveTerminal[regionIndex] = 1
+    }
     if (serializedRegionNetId !== undefined) {
       regionNetId[regionIndex] = serializedRegionNetId
       hasSerializedRegionNetId[regionIndex] = 1
@@ -579,6 +592,7 @@ export const loadSerializedHyperGraph = (
     regionCenterY,
     regionAvailableZMask,
     regionViaAreaFraction,
+    regionIsConductiveTerminal,
     regionMetadata,
     portAngleForRegion1,
     portAngleForRegion2,
