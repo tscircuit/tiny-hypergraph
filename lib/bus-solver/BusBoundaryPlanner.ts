@@ -299,12 +299,20 @@ export class BusBoundaryPlanner {
       return this.options.problem.routeCount * 20
     }
 
-    const supportedBefore = Math.min(centerIndex, this.options.centerTraceIndex)
-    const supportedAfter = Math.min(
-      sharedPortIds.length - centerIndex - 1,
-      this.options.problem.routeCount - this.options.centerTraceIndex - 1,
-    )
-    const supportedTraceCount = 1 + supportedBefore + supportedAfter
+    const tracesBeforeCenter = this.options.centerTraceIndex
+    const tracesAfterCenter =
+      this.options.problem.routeCount - this.options.centerTraceIndex - 1
+    const portsBeforeCenter = centerIndex
+    const portsAfterCenter = sharedPortIds.length - centerIndex - 1
+    const forwardSupported =
+      1 +
+      Math.min(portsBeforeCenter, tracesBeforeCenter) +
+      Math.min(portsAfterCenter, tracesAfterCenter)
+    const reversedSupported =
+      1 +
+      Math.min(portsAfterCenter, tracesBeforeCenter) +
+      Math.min(portsBeforeCenter, tracesAfterCenter)
+    const supportedTraceCount = Math.max(forwardSupported, reversedSupported)
     const unsupportedTraceCount =
       this.options.problem.routeCount - supportedTraceCount
 

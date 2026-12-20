@@ -20,7 +20,10 @@ export const computeCenterGoalHopDistance = (
 ) => {
   const hopDistanceByRegion = new Int32Array(regionCount).fill(-1)
 
-  if (centerGoalTransitRegionId < 0) {
+  if (
+    centerGoalTransitRegionId < 0 ||
+    centerGoalTransitRegionId >= regionCount
+  ) {
     return hopDistanceByRegion
   }
 
@@ -54,6 +57,14 @@ export const computeRegionDistanceToGoal = (
   const regionDistanceToGoalByRegion = new Float64Array(
     topology.regionCount,
   ).fill(Number.POSITIVE_INFINITY)
+
+  if (
+    centerGoalTransitRegionId < 0 ||
+    centerGoalTransitRegionId >= topology.regionCount
+  ) {
+    return regionDistanceToGoalByRegion
+  }
+
   const candidateQueue = new MinHeap<RegionSearchCandidate>(
     [],
     compareRegionCandidates,
