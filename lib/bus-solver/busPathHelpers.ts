@@ -63,9 +63,9 @@ export const getGuidePortIds = (
   sharedStepCount: number,
 ) => {
   const guidePortIds = centerPath.map((pathCandidate) => pathCandidate.portId)
-  const startIndex = Math.min(
-    sharedStepCount,
-    Math.max(guidePortIds.length - 1, 0),
+  const startIndex = Math.max(
+    0,
+    Math.min(sharedStepCount, Math.max(guidePortIds.length - 1, 0)),
   )
   return guidePortIds.slice(startIndex)
 }

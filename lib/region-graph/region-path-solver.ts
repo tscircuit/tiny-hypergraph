@@ -146,6 +146,12 @@ export class RegionPathSolver extends BaseSolver {
       state.candidateQueue.clear()
       this.resetCandidateBestCosts()
 
+      if (this.isRegionReservedForDifferentNet(startRegionId)) {
+        this.failed = true
+        this.error = `Start region ${startRegionId} is reserved for a different net`
+        return
+      }
+
       const startCost = this.computeRegionEntryCost(startRegionId)
       const startCandidate: RegionPathCandidate = {
         regionId: startRegionId,

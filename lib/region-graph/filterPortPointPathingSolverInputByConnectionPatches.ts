@@ -27,11 +27,11 @@ export const filterPortPointPathingSolverInputByConnectionPatches = (
   const filteredConnections = params.connections.filter(({ connectionId }) =>
     selectedConnectionIds.has(connectionId),
   )
+  const foundConnectionIds = new Set(
+    filteredConnections.map(({ connectionId }) => connectionId),
+  )
 
-  if (filteredConnections.length !== selectedConnectionIds.size) {
-    const foundConnectionIds = new Set(
-      filteredConnections.map(({ connectionId }) => connectionId),
-    )
+  if (foundConnectionIds.size !== selectedConnectionIds.size) {
     const missingConnectionIds = [...selectedConnectionIds]
       .filter((connectionId) => !foundConnectionIds.has(connectionId))
       .sort((left, right) => left.localeCompare(right))

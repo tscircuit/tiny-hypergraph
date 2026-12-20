@@ -112,36 +112,52 @@ export const createRegionGraph = (
   const edgeByPairKey = new Map<string, RegionGraphEdge>()
 
   for (let portId = 0; portId < topology.portCount; portId++) {
-    const [regionIdA, regionIdB] = topology.incidentPortRegion[portId] ?? []
+    const incidentRegions = topology.incidentPortRegion[portId] ?? []
 
-    if (regionIdA === undefined || regionIdB === undefined) {
-      continue
+    for (
+      let firstIndex = 0;
+      firstIndex < incidentRegions.length;
+      firstIndex++
+    ) {
+      const regionIdA = incidentRegions[firstIndex]!
+      for (
+        let secondIndex = firstIndex + 1;
+        secondIndex < incidentRegions.length;
+        secondIndex++
+      ) {
+        const regionIdB = incidentRegions[secondIndex]!
+        if (regionIdA === regionIdB) {
+          continue
+        }
+
+        const key =
+          regionIdA < regionIdB
+            ? `${regionIdA}:${regionIdB}`
+            : `${regionIdB}:${regionIdA}`
+
+        const existingEdge = edgeByPairKey.get(key)
+        if (existingEdge) {
+          if (existingEdge.portIds.at(-1) !== portId) {
+            existingEdge.portIds.push(portId)
+          }
+          continue
+        }
+
+        const dx =
+          topology.regionCenterX[regionIdA] - topology.regionCenterX[regionIdB]
+        const dy =
+          topology.regionCenterY[regionIdA] - topology.regionCenterY[regionIdB]
+
+        edgeByPairKey.set(key, {
+          edgeId: edgeByPairKey.size,
+          regionIdA,
+          regionIdB,
+          portIds: [portId],
+          representativePortId: portId,
+          centerDistance: Math.hypot(dx, dy),
+        })
+      }
     }
-
-    const key =
-      regionIdA < regionIdB
-        ? `${regionIdA}:${regionIdB}`
-        : `${regionIdB}:${regionIdA}`
-
-    const existingEdge = edgeByPairKey.get(key)
-    if (existingEdge) {
-      existingEdge.portIds.push(portId)
-      continue
-    }
-
-    const dx =
-      topology.regionCenterX[regionIdA] - topology.regionCenterX[regionIdB]
-    const dy =
-      topology.regionCenterY[regionIdA] - topology.regionCenterY[regionIdB]
-
-    edgeByPairKey.set(key, {
-      edgeId: edgeByPairKey.size,
-      regionIdA,
-      regionIdB,
-      portIds: [portId],
-      representativePortId: portId,
-      centerDistance: Math.hypot(dx, dy),
-    })
   }
 
   const edges = [...edgeByPairKey.values()]
