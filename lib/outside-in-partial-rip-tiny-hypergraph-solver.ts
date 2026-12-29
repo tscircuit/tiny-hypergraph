@@ -30,9 +30,42 @@ type OutsideInCandidate = Candidate & {
   travelDistance: number
 }
 
+// Keep forward and reverse costs independent. Reuse the dense hop tables
+// across searches without clearing untouched ports on every partial rip.
+class FrontierCosts {
+  private readonly costs: Float64Array
+  private readonly touched: number[] = []
+  private readonly sparse = new Map<number, number>()
+
+  constructor(capacity: number) {
+    this.costs = new Float64Array(capacity).fill(Infinity)
+  }
+
+  reset(startHop: number): void {
+    for (const hop of this.touched) this.costs[hop] = Infinity
+    this.touched.length = 0
+    this.sparse.clear()
+    this.set(startHop, 0)
+  }
+
+  get(hop: number): number {
+    if (hop >= 0 && hop < this.costs.length) return this.costs[hop]!
+    return this.sparse.get(hop) ?? Infinity
+  }
+
+  set(hop: number, value: number): void {
+    if (hop >= 0 && hop < this.costs.length) {
+      if (this.costs[hop] === Infinity) this.touched.push(hop)
+      this.costs[hop] = value
+    } else {
+      this.sparse.set(hop, value)
+    }
+  }
+}
+
 type OutsideInFrontier = {
   queue: MinHeap<OutsideInCandidate>
-  bestCostByHopId: Map<number, number>
+  bestCostByHopId: FrontierCosts
   settledByPortId: Map<PortId, OutsideInCandidate>
   settledByRegionId: Map<RegionId, OutsideInCandidate[]>
   targetPortId: PortId
@@ -80,6 +113,8 @@ const NO_PREFERRED_PRESERVED_ROUTE_IDS = new Set<RouteId>()
 export class OutsideInPartialRipTinyHyperGraphSolver extends DistanceAwareTinyHyperGraphSolver {
   protected partialRipRoutePlans = new Map<RouteId, PartialRipRoutePlan>()
   private outsideInRouteSearch?: OutsideInRouteSearch
+  private forwardCosts?: FrontierCosts
+  private reverseCosts?: FrontierCosts
   private oneSidedFallbackRouteId?: RouteId
   private partialRipWindowDistance?: number
   private partialRipCount = 0
@@ -246,25 +281,8 @@ export class OutsideInPartialRipTinyHyperGraphSolver extends DistanceAwareTinyHy
 
   private getCommittedRouteSegments(
     routeId: RouteId,
+    indexedSegments: IndexedCommittedRouteSegment[],
   ): CommittedRouteSegment[] | undefined {
-    const indexedSegments: IndexedCommittedRouteSegment[] = []
-    for (
-      let regionId = 0;
-      regionId < this.state.regionSegments.length;
-      regionId++
-    ) {
-      for (const [segmentRouteId, fromPortId, toPortId] of this.state
-        .regionSegments[regionId] ?? []) {
-        if (segmentRouteId !== routeId) continue
-        indexedSegments.push({
-          segmentIndex: indexedSegments.length,
-          regionId,
-          fromPortId,
-          toPortId,
-        })
-      }
-    }
-
     if (indexedSegments.length === 0) return undefined
 
     const segmentIndicesByPortId = new Map<PortId, number[]>()
@@ -447,8 +465,35 @@ export class OutsideInPartialRipTinyHyperGraphSolver extends DistanceAwareTinyHy
     let rippedSegmentCount = 0
     let retainedSegmentCount = 0
 
+    // Index once per round. Region order determines the path chosen when
+    // several committed segments meet at one port.
+    const segmentsByRoute = Array.from(
+      { length: this.problem.routeCount },
+      (): IndexedCommittedRouteSegment[] => [],
+    )
+    for (
+      let regionId = 0;
+      regionId < this.state.regionSegments.length;
+      regionId++
+    ) {
+      for (const [routeId, fromPortId, toPortId] of this.state.regionSegments[
+        regionId
+      ]!) {
+        const segments = segmentsByRoute[routeId]!
+        segments.push({
+          segmentIndex: segments.length,
+          regionId,
+          fromPortId,
+          toPortId,
+        })
+      }
+    }
+
     for (let routeId = 0; routeId < this.problem.routeCount; routeId++) {
-      const orderedSegments = this.getCommittedRouteSegments(routeId)
+      const orderedSegments = this.getCommittedRouteSegments(
+        routeId,
+        segmentsByRoute[routeId]!,
+      )
       if (!orderedSegments) return false
 
       if (
@@ -602,6 +647,7 @@ export class OutsideInPartialRipTinyHyperGraphSolver extends DistanceAwareTinyHy
     startPortId: PortId,
     startRegionId: RegionId,
     targetPortId: PortId,
+    bestCostByHopId: FrontierCosts,
   ): OutsideInFrontier {
     const queue = new MinHeap<OutsideInCandidate>([], (left, right) =>
       left.f === right.f ? left.g - right.g : left.f - right.f,
@@ -620,11 +666,10 @@ export class OutsideInPartialRipTinyHyperGraphSolver extends DistanceAwareTinyHy
       travelDistance: 0,
     }
     queue.queue(root)
+    bestCostByHopId.reset(this.getHopId(startPortId, startRegionId))
     return {
       queue,
-      bestCostByHopId: new Map([
-        [this.getHopId(startPortId, startRegionId), 0],
-      ]),
+      bestCostByHopId,
       settledByPortId: new Map(),
       settledByRegionId: new Map(),
       targetPortId,
@@ -641,17 +686,24 @@ export class OutsideInPartialRipTinyHyperGraphSolver extends DistanceAwareTinyHy
     this.state.goalPortId = endPortId
     this.state.candidateQueue.clear()
     this.resetCandidateBestCosts()
+    const capacity = this.USE_SPARSE_CANDIDATE_STORAGE
+      ? 0
+      : this.candidateHopCapacity
+    this.forwardCosts ??= new FrontierCosts(capacity)
+    this.reverseCosts ??= new FrontierCosts(capacity)
     this.outsideInRouteSearch = {
       routeId,
       forward: this.createOutsideInFrontier(
         startPortId,
         startRegionId,
         endPortId,
+        this.forwardCosts,
       ),
       reverse: this.createOutsideInFrontier(
         endPortId,
         endRegionId,
         startPortId,
+        this.reverseCosts,
       ),
       expandForwardNext: true,
       distanceLimitHit: false,
@@ -668,7 +720,7 @@ export class OutsideInPartialRipTinyHyperGraphSolver extends DistanceAwareTinyHy
     while (frontier.queue.length > 0) {
       const candidate = frontier.queue.dequeue()!
       const hopId = this.getHopId(candidate.portId, candidate.nextRegionId)
-      if (candidate.g <= (frontier.bestCostByHopId.get(hopId) ?? Infinity)) {
+      if (candidate.g <= frontier.bestCostByHopId.get(hopId)) {
         return candidate
       }
     }
@@ -686,9 +738,13 @@ export class OutsideInPartialRipTinyHyperGraphSolver extends DistanceAwareTinyHy
 
     const settledInRegion =
       frontier.settledByRegionId.get(candidate.nextRegionId) ?? []
-    settledInRegion.push(candidate)
-    settledInRegion.sort((left, right) => left.g - right.g)
-    if (settledInRegion.length > 16) settledInRegion.length = 16
+    // Insertion after ties preserves the stable order of the best 16 joins.
+    let index = settledInRegion.length
+    while (index > 0 && settledInRegion[index - 1]!.g > candidate.g) index--
+    if (index < 16) {
+      settledInRegion.splice(index, 0, candidate)
+      if (settledInRegion.length > 16) settledInRegion.pop()
+    }
     frontier.settledByRegionId.set(candidate.nextRegionId, settledInRegion)
   }
 
@@ -904,7 +960,7 @@ export class OutsideInPartialRipTinyHyperGraphSolver extends DistanceAwareTinyHy
       }
 
       const hopId = this.getHopId(neighborPortId, nextRegionId)
-      const previousBestCost = frontier.bestCostByHopId.get(hopId) ?? Infinity
+      const previousBestCost = frontier.bestCostByHopId.get(hopId)
       if (candidate.g >= previousBestCost) continue
 
       const g = this.computeG(
