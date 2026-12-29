@@ -6,10 +6,11 @@ import { PreparedRoutingGeometry } from "./PreparedRoutingGeometry"
 
 type Frontier = {
   neighbors: number[]
-  next: Int32Array
+  bounds: Float64Array
+  layers: Int32Array
+  penalties: Float64Array
   nextRegions: Int32Array
   hops: Int32Array
-  head: number
   epoch: object
   generation: number
 }
@@ -62,26 +63,26 @@ export class DenseRoutingWorkspace {
     if (!frontier || frontier.neighbors !== neighbors) {
       frontier = {
         neighbors,
-        next: new Int32Array(neighbors.length),
+        bounds: new Float64Array(neighbors.length),
+        layers: new Int32Array(neighbors.length),
+        penalties: new Float64Array(neighbors.length),
         nextRegions: new Int32Array(neighbors.length),
         hops: new Int32Array(neighbors.length),
-        head: -1,
         epoch: queue.closureEpoch,
         generation: -1,
       }
       this.frontiers[region] = frontier
     }
     // Routing changes invalidate eligibility, but the per-region arrays
-    // have the same shape. Only entries in the new chain are reachable.
+    // have the same shape. Ineligible entries receive a bound of -Infinity.
     if (
       frontier.epoch !== queue.closureEpoch ||
       frontier.generation !== state.candidateBestCostGeneration
     ) {
-      const { next, nextRegions, hops } = frontier
+      const { bounds, layers, penalties, nextRegions, hops } = frontier
       frontier.epoch = queue.closureEpoch
       frontier.generation = state.candidateBestCostGeneration
-      let head = -1
-      let previous = -1
+      bounds.fill(-Infinity)
       for (let index = 0; index < neighbors.length; index++) {
         const port = neighbors[index]!
         const reservation = reserved[port]!
@@ -105,12 +106,10 @@ export class DenseRoutingWorkspace {
         }
         nextRegions[index] = nextRegion
         hops[index] = solver.getHopId(port, nextRegion)
-        if (previous === -1) head = index
-        else next[previous] = index
-        previous = index
+        bounds[index] = Infinity
+        layers[index] = t.portZ[port]!
+        penalties[index] = p.portPenalty?.[port] ?? 0
       }
-      if (previous !== -1) next[previous] = -1
-      frontier.head = head
     }
     this.expand(solver, c, frontier)
     return true
@@ -121,7 +120,7 @@ export class DenseRoutingWorkspace {
     c: Candidate,
     frontier: Frontier,
   ): void {
-    const { topology: t, problem: p, state } = solver
+    const { topology: t, state } = solver
     const region = c.nextRegionId
     const cache = state.regionIntersectionCaches[region]!
     let row = this.rows[region]
@@ -158,7 +157,7 @@ export class DenseRoutingWorkspace {
       }
       this.rows[region] = row
     }
-    const { neighbors, next, nextRegions, hops } = frontier
+    const { neighbors, bounds, nextRegions, hops } = frontier
     const best = state.candidateBestCostByHopId as Float64Array
     const seen = state.candidateBestCostGenerationByHopId as Uint32Array
     const generation = state.candidateBestCostGeneration
@@ -186,15 +185,27 @@ export class DenseRoutingWorkspace {
     // matters when a competing route differs by one unit of roundoff.
     const planarBase = c.g + row.costs[0]! + congestion
     const transitionBase = c.g + row.costs[1]! + congestion
-    let index = frontier.head
-    let previous = -1
-    while (index !== -1) {
-      const at = index
-      index = next[at]!
-      const before = previous
-      previous = at
+    const portLayers = frontier.layers
+    const penalties = frontier.penalties
+    const factor = solver.DISTANCE_TO_COST
+    const limit = neighbors.length
+    const goal = state.goalPortId
+    const cost = c.g
+    // A hop's best known cost can only decrease during this search.
+    // Cache an upper bound next to its geometry to reject dominated hops
+    // without chasing the shared generation and cost tables. Always check
+    // the authoritative cost before enqueueing a potential improvement.
+    for (let at = 0; at < limit; at++) {
+      const bound = bounds[at]!
+      if (cost >= bound) continue
+      const vz = portLayers[at]!
+      const penalty = penalties[at]!
+      const distanceCost = distances[offset + at]! * factor
+      const minimum =
+        (uz === vz ? planarBase : transitionBase) + penalty + distanceCost
+      if (minimum >= bound && bound < Infinity) continue
       const port = neighbors[at]!
-      if (port === state.goalPortId) {
+      if (port === goal) {
         if (!Number.isFinite(solver.computeG(c, port))) continue
         solver.onPathFound(c)
         return
@@ -202,17 +213,10 @@ export class DenseRoutingWorkspace {
       if (port === c.portId) continue
       const hop = hops[at]!
       const old = seen[hop] === generation ? best[hop]! : Infinity
-      if (c.g >= old) continue
-      const distanceCost = distances[offset + at]! * solver.DISTANCE_TO_COST
-      const penalty = p.portPenalty?.[port] ?? 0
-      const vz = t.portZ[port]!
-      const minimum =
-        (uz === vz ? planarBase : transitionBase) + penalty + distanceCost
-      if (minimum >= old) continue
+      bounds[at] = old
+      if (cost >= old || minimum >= old) continue
       if (queue.isClosedHopId(hop)) {
-        if (before === -1) frontier.head = index
-        else next[before] = index
-        previous = before
+        bounds[at] = -Infinity
         continue
       }
       const va =
@@ -246,6 +250,7 @@ export class DenseRoutingWorkspace {
       const h = solver.computeH(port)
       seen[hop] = generation
       best[hop] = g
+      bounds[at] = g
       queue.queue({
         hopId: hop,
         prevRegionId: region,
