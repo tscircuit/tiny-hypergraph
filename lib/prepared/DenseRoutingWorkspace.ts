@@ -10,6 +10,8 @@ type Frontier = {
   nextRegions: Int32Array
   hops: Int32Array
   head: number
+  epoch: object
+  generation: number
 }
 type CostRow = {
   cache: RegionIntersectionCache
@@ -21,9 +23,7 @@ type CostRow = {
 
 /** Specialize dense full-route expansion without changing ordering or costs. */
 export class DenseRoutingWorkspace {
-  private epoch?: object
-  private generation = -1
-  private readonly frontiers = new Map<number, Frontier>()
+  private readonly frontiers: Array<Frontier | undefined> = []
   private readonly rows: Array<CostRow | undefined> = []
 
   constructor(readonly geometry: PreparedRoutingGeometry) {}
@@ -40,14 +40,6 @@ export class DenseRoutingWorkspace {
     )
       return false
     this.geometry.prepare()
-    if (
-      this.epoch !== queue.closureEpoch ||
-      this.generation !== state.candidateBestCostGeneration
-    ) {
-      this.epoch = queue.closureEpoch
-      this.generation = state.candidateBestCostGeneration
-      this.frontiers.clear()
-    }
     const c = queue.dequeue()
     if (!c) {
       solver.onOutOfCandidates()
@@ -65,12 +57,29 @@ export class DenseRoutingWorkspace {
     const assign = state.portAssignment
     const reserved = solver.problemSetup.portEndpointReservationNetId
     const regionNet = p.regionNetId
-    let frontier = this.frontiers.get(region)
-    if (!frontier) {
-      const neighbors = t.regionIncidentPorts[region]!
-      const next = new Int32Array(neighbors.length).fill(-1)
-      const nextRegions = new Int32Array(neighbors.length)
-      const hops = new Int32Array(neighbors.length)
+    let frontier = this.frontiers[region]
+    const neighbors = t.regionIncidentPorts[region]!
+    if (!frontier || frontier.neighbors !== neighbors) {
+      frontier = {
+        neighbors,
+        next: new Int32Array(neighbors.length),
+        nextRegions: new Int32Array(neighbors.length),
+        hops: new Int32Array(neighbors.length),
+        head: -1,
+        epoch: queue.closureEpoch,
+        generation: -1,
+      }
+      this.frontiers[region] = frontier
+    }
+    // Routing changes invalidate eligibility, but the per-region arrays
+    // have the same shape. Only entries in the new chain are reachable.
+    if (
+      frontier.epoch !== queue.closureEpoch ||
+      frontier.generation !== state.candidateBestCostGeneration
+    ) {
+      const { next, nextRegions, hops } = frontier
+      frontier.epoch = queue.closureEpoch
+      frontier.generation = state.candidateBestCostGeneration
       let head = -1
       let previous = -1
       for (let index = 0; index < neighbors.length; index++) {
@@ -100,8 +109,8 @@ export class DenseRoutingWorkspace {
         else next[previous] = index
         previous = index
       }
-      frontier = { neighbors, next, nextRegions, hops, head }
-      this.frontiers.set(region, frontier)
+      if (previous !== -1) next[previous] = -1
+      frontier.head = head
     }
     this.expand(solver, c, frontier)
     return true
@@ -173,7 +182,10 @@ export class DenseRoutingWorkspace {
       layerMasks: layers,
     } = cache
     const congestion = state.regionCongestionCost[region]!
-    const base = c.g + congestion
+    // Evaluate the crossing-free cost first. The exact addition order
+    // matters when a competing route differs by one unit of roundoff.
+    const planarBase = c.g + row.costs[0]! + congestion
+    const transitionBase = c.g + row.costs[1]! + congestion
     let index = frontier.head
     let previous = -1
     while (index !== -1) {
@@ -189,18 +201,20 @@ export class DenseRoutingWorkspace {
       }
       if (port === c.portId) continue
       const hop = hops[at]!
+      const old = seen[hop] === generation ? best[hop]! : Infinity
+      if (c.g >= old) continue
+      const distanceCost = distances[offset + at]! * solver.DISTANCE_TO_COST
+      const penalty = p.portPenalty?.[port] ?? 0
+      const vz = t.portZ[port]!
+      const minimum =
+        (uz === vz ? planarBase : transitionBase) + penalty + distanceCost
+      if (minimum >= old) continue
       if (queue.isClosedHopId(hop)) {
         if (before === -1) frontier.head = index
         else next[before] = index
         previous = before
         continue
       }
-      const old = seen[hop] === generation ? best[hop]! : Infinity
-      if (c.g >= old) continue
-      const distanceCost = distances[offset + at]! * solver.DISTANCE_TO_COST
-      const penalty = p.portPenalty?.[port] ?? 0
-      if (base + penalty + distanceCost >= old) continue
-      const vz = t.portZ[port]!
       const va =
         t.incidentPortRegion[port]![0] === region
           ? t.portAngleForRegion1[port]!

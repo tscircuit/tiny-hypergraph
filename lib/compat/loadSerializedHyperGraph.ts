@@ -325,20 +325,6 @@ const getCentermostPortIdForRegion = (
   return sortedPortIds[0]
 }
 
-const getSharedPortIdsForConnection = (
-  serializedHyperGraph: SerializedHyperGraph,
-  connection: NonNullable<SerializedHyperGraph["connections"]>[number],
-): string[] =>
-  serializedHyperGraph.ports
-    .filter(
-      (port) =>
-        (port.region1Id === connection.startRegionId &&
-          port.region2Id === connection.endRegionId) ||
-        (port.region2Id === connection.startRegionId &&
-          port.region1Id === connection.endRegionId),
-    )
-    .map((port) => port.portId)
-
 export const loadSerializedHyperGraph = (
   serializedHyperGraph: SerializedHyperGraph,
 ): {
@@ -410,6 +396,12 @@ export const loadSerializedHyperGraph = (
   const portY = new Float64Array(portCount)
   const portZ = new Int32Array(portCount)
 
+  // Direct connections only need a membership test. Use the same validated
+  // port endpoints even if a region omits that port from its pointIds.
+  const neighborsByRegion: Set<number>[] = Array.from(
+    { length: regionCount },
+    () => new Set<number>(),
+  )
   filteredHyperGraph.ports.forEach((port, portIndex) => {
     const region1Index = regionIdToIndex.get(port.region1Id)
     const region2Index = regionIdToIndex.get(port.region2Id)
@@ -420,6 +412,8 @@ export const loadSerializedHyperGraph = (
       )
     }
 
+    neighborsByRegion[region1Index]!.add(region2Index)
+    neighborsByRegion[region2Index]!.add(region1Index)
     incidentPortRegion[portIndex] = [region1Index, region2Index]
     portX[portIndex] = getSerializedPortX(port)
     portY[portIndex] = getSerializedPortY(port)
@@ -497,24 +491,17 @@ export const loadSerializedHyperGraph = (
     }
   })
 
-  const routableConnections = connections
-    .map((connection) => {
-      const solvedRoute = solvedRouteByConnectionId.get(connection.connectionId)
-      const sharedPortIds = getSharedPortIdsForConnection(
-        filteredHyperGraph,
-        connection,
-      )
-
-      return {
-        connection,
-        solvedRoute,
-        sharedPortIds,
-      }
-    })
-    .filter(
-      ({ solvedRoute, sharedPortIds }) =>
-        sharedPortIds.length === 0 || (solvedRoute?.path.length ?? 0) > 1,
+  const routableConnections = connections.flatMap((connection) => {
+    const solvedRoute = solvedRouteByConnectionId.get(connection.connectionId)
+    const start = regionIdToIndex.get(connection.startRegionId)!
+    const end = regionIdToIndex.get(connection.endRegionId)!
+    if (
+      neighborsByRegion[start]!.has(end) &&
+      (solvedRoute?.path.length ?? 0) <= 1
     )
+      return []
+    return [{ connection, solvedRoute }]
+  })
 
   const routeCount = routableConnections.length
   const routeIndexByConnectionId = new Map(
