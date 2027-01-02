@@ -2,7 +2,11 @@ export class MinHeap<T> {
   constructor(
     private readonly items: T[],
     private readonly compare: (left: T, right: T) => number,
-  ) {}
+  ) {
+    for (let index = (this.items.length >> 1) - 1; index >= 0; index--) {
+      this.siftDown(index)
+    }
+  }
 
   get length(): number {
     return this.items.length

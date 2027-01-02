@@ -29,3 +29,16 @@ test("clear empties the backing array", () => {
   expect(heap.length).toBe(0)
   expect(heapItems).toEqual([])
 })
+
+test("constructor heapifies non-empty initial items", () => {
+  const heapItems = [4, 1, 3, 2, 5, 0]
+  const heap = new MinHeap(heapItems, (left, right) => left - right)
+
+  expect(heap.dequeue()).toBe(0)
+  expect(heap.dequeue()).toBe(1)
+  expect(heap.dequeue()).toBe(2)
+  expect(heap.dequeue()).toBe(3)
+  expect(heap.dequeue()).toBe(4)
+  expect(heap.dequeue()).toBe(5)
+  expect(heap.dequeue()).toBeUndefined()
+})
